@@ -1,8 +1,17 @@
 import axios from 'axios';
 
-// Claude API Configuration
 const CLAUDE_API_URL = 'https://api.anthropic.com/v1/messages';
-const CLAUDE_API_KEY = process.env.REACT_APP_CLAUDE_API_KEY || 'your-claude-api-key';
+const CLAUDE_API_KEY = process.env.REACT_APP_CLAUDE_API_KEY || '';
+
+const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const OPENROUTER_KEY = process.env.REACT_APP_OPENROUTER_API_KEY || '';
+const OPENROUTER_MODEL =
+  process.env.REACT_APP_OPENROUTER_MODEL || 'anthropic/claude-3.5-sonnet';
+
+function isPlaceholderAiKey(key: string): boolean {
+  const k = (key || '').trim().toLowerCase();
+  return !k || k.startsWith('your-');
+}
 
 export interface ScriptGenerationRequest {
   topic: string;
@@ -29,6 +38,45 @@ export interface AIResponse {
 }
 
 class AIService {
+  private async callOpenRouter(systemPrompt: string, userPrompt: string): Promise<AIResponse> {
+    try {
+      const response = await axios.post(
+        OPENROUTER_URL,
+        {
+          model: OPENROUTER_MODEL,
+          max_tokens: 1000,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        },
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${OPENROUTER_KEY}`,
+            'HTTP-Referer': window.location.origin,
+            'X-Title': 'VIRALGEN AI',
+          },
+        }
+      );
+
+      const text = response.data?.choices?.[0]?.message?.content;
+      if (!text || typeof text !== 'string') {
+        return { success: false, error: 'Empty response from OpenRouter' };
+      }
+
+      return { success: true, data: text };
+    } catch (error: any) {
+      console.error('OpenRouter API Error:', error);
+      const msg =
+        error.response?.data?.error?.message ||
+        error.response?.data?.message ||
+        error.message ||
+        'Failed to generate AI content';
+      return { success: false, error: msg };
+    }
+  }
+
   private async callClaudeAPI(systemPrompt: string, userPrompt: string): Promise<AIResponse> {
     try {
       const response = await axios.post(
@@ -40,30 +88,45 @@ class AIService {
           messages: [
             {
               role: 'user',
-              content: userPrompt
-            }
-          ]
+              content: userPrompt,
+            },
+          ],
         },
         {
           headers: {
             'Content-Type': 'application/json',
             'x-api-key': CLAUDE_API_KEY,
-            'anthropic-version': '2023-06-01'
-          }
+            'anthropic-version': '2023-06-01',
+          },
         }
       );
 
       return {
         success: true,
-        data: response.data.content[0].text
+        data: response.data.content[0].text,
       };
     } catch (error: any) {
       console.error('Claude API Error:', error);
       return {
         success: false,
-        error: error.response?.data?.error?.message || 'Failed to generate AI content'
+        error: error.response?.data?.error?.message || 'Failed to generate AI content',
       };
     }
+  }
+
+  /** Prefer OpenRouter when configured; otherwise direct Anthropic. */
+  private async callLLM(systemPrompt: string, userPrompt: string): Promise<AIResponse> {
+    if (!isPlaceholderAiKey(OPENROUTER_KEY)) {
+      return this.callOpenRouter(systemPrompt, userPrompt);
+    }
+    if (!isPlaceholderAiKey(CLAUDE_API_KEY)) {
+      return this.callClaudeAPI(systemPrompt, userPrompt);
+    }
+    return {
+      success: false,
+      error:
+        'No AI key configured. Add REACT_APP_OPENROUTER_API_KEY or REACT_APP_CLAUDE_API_KEY to your .env file.',
+    };
   }
 
   async generateViralScript(request: ScriptGenerationRequest): Promise<AIResponse> {
@@ -81,7 +144,7 @@ Keep it under 150 words. Make it irresistible.`;
 The video should be approximately ${request.duration} seconds long.
 Make it engaging, trending, and optimized for TikTok's algorithm.`;
 
-    return this.callClaudeAPI(systemPrompt, userPrompt);
+    return this.callLLM(systemPrompt, userPrompt);
   }
 
   async generateHashtags(request: HashtagGenerationRequest): Promise<AIResponse> {
@@ -95,7 +158,7 @@ Mix of:
 - 10 niche specific hashtags
 Format as: #hashtag1 #hashtag2 #hashtag3 etc (all on one line)`;
 
-    return this.callClaudeAPI(systemPrompt, userPrompt);
+    return this.callLLM(systemPrompt, userPrompt);
   }
 
   async calculateViralScore(request: ViralScoreRequest): Promise<AIResponse> {
@@ -124,7 +187,7 @@ Format your response as JSON:
   "suggestions": ["suggestion1", "suggestion2"]
 }`;
 
-    return this.callClaudeAPI(systemPrompt, userPrompt);
+    return this.callLLM(systemPrompt, userPrompt);
   }
 
   async generateVideoTitle(script: string, category: string): Promise<AIResponse> {
@@ -147,7 +210,7 @@ Format as a numbered list:
 4. Title 4
 5. Title 5`;
 
-    return this.callClaudeAPI(systemPrompt, userPrompt);
+    return this.callLLM(systemPrompt, userPrompt);
   }
 }
 
